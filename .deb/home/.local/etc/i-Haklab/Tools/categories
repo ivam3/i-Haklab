@@ -162,6 +162,7 @@ termux-apk-make:Android
 termux-desktop-bspwm:Utilities
 termux-desktop-xfce:Utilities
 termux-docker-qemu:Utilities
+termux-docker-qemu-x11:Utilities
 termux-oracle-skill:MCP & Skills
 testsprite:MCP & Skills
 tmux:Utilities

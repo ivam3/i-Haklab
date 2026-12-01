@@ -144,7 +144,7 @@ apt install ./path/at/i-haklab_example_all.deb
 | **playwright-proot** | ✅ `apt install playwright-proot` | ❌ | ❌ | ❌ | Headless Chromium browser via proot Ubuntu for AI agent testing (aarch64) |
 | **context7 (ctx7)** | ❌ | ✅ `npm install -g ctx7` | ❌ | ✅ `npx ctx7@latest` | Documentation & code example retrieval for AI agents (MCP-compatible) |
 | **openspec** | ❌ | ✅ `npm install -g openspec` | ✅ `pnpm install -g openspec` | ❌ | Open-source LLM spec generator (wrapper: `@fission-ai/openspec`) |
-| **termux-oracle-skill** | ✅ `apt install termux-oracle-skill` | ❌ | ❌ | ❌ | Termux expert skill for AI agents — context about Termux, i-Haklab & 189 tools |
+| **termux-oracle-skill** | ✅ `apt install termux-oracle-skill` | ❌ | ❌ | ❌ | Termux expert skill for AI agents — context about Termux, i-Haklab & 190 tools |
 | **huggingface** | ✅ `apt install huggingface` | ❌ | ❌ | ❌ | Client library for the Hugging Face Hub (`huggingface_hub`) — download/publish AI models & datasets via `huggingface-cli`/`hf` |
 | **n8n** | ❌ | ✅ `npm install -g n8n` | ✅ `pnpm install -g n8n` | ❌ | Workflow automation with SQLite backend (wrapper auto-installs pm2/gyp pre-reqs) |
 
@@ -287,7 +287,7 @@ i-Haklab servers4test
 [![Watch video](./assets/vibe_coding.jpg)](./assets/ia_nvim.gif)
 - Watch the video 👆🏼
 
-- Provide [189 tools/frameworks](https://github.com/ivam3/termux-packages) with an easy install/remove. List them with:
+- Provide [190 tools/frameworks](https://github.com/ivam3/termux-packages) with an easy install/remove. List them with:
 ```bash
 i-Haklab show alltools
 i-Haklab show instatools
@@ -296,14 +296,14 @@ i-Haklab show instatools
 
 ### Available tools by category
 
-**Full breakdown of the 189 available tools by category (`i-Haklab show alltools`):**
+**Full breakdown of the 190 available tools by category (`i-Haklab show alltools`):**
 
 | Category | Tools |
 |---|---|
 | **Brute Force** | acccheck, hydra-gtk, kerbrute |
 | **Android** | adbfastboot, apkeditor, apktool, androidsdk-cli, apksigner, appshark, axmlprinter2, dex2jar, frida, objection, phonesploit, scrcpy, termux-apk-make, xml2axml |
 | **Exploitation** | afrog, beef, bitb-framework, cryptovenom, dos-a-tool, embed, exploitdb, metasploit-framework, penelope, quack, ransomux, slowhttptest |
-| **Utilities** | aguila-lang, bash-obfuscate, code-oss, code-server, converter, gh, git-filter-repo, glab-cli, jython-lts, mariadb, markdown-viewer, nljson, openjdk-21, openspec, pnpm, postgresql, proroot, spin, sqlite, speedtest-go, termux-desktop-bspwm, termux-desktop-xfce, termux-docker-qemu, tmux, translate-shell, ttyd, udocker, xapt-management, yt-dlp, ytfzf |
+| **Utilities** | aguila-lang, bash-obfuscate, code-oss, code-server, converter, gh, git-filter-repo, glab-cli, jython-lts, mariadb, markdown-viewer, nljson, openjdk-21, openspec, pnpm, postgresql, proroot, spin, sqlite, speedtest-go, termux-desktop-bspwm, termux-desktop-xfce, termux-docker-qemu, termux-docker-qemu-x11, tmux, translate-shell, ttyd, udocker, xapt-management, yt-dlp, ytfzf |
 | **Network Scanning** | aircrack-ng, bettercap, dnsenum, enum4linux, enum4linux-ng, nmap, rustscan |
 | **OSINT** | amass, finalrecon, geo-recon, ghunt, h8mail, holehe, infoga, ipgeolocation, maltego, octosuite, orbitaldump, osintgram, osrframework, phoneintel, recon-ng, recondog, scrapy, sherlock, shodan, snscrape, sublist3r, twifo-cli, virustotal-cli, xleak |
 | **AI Agents** | antigravity-cli, claude-code, codebuff, codex, copilot-cli, deepseek-harness, freebuff, hermes-agent, kimi-code, mimocode, minimax-cli, mistral-vibe, muse-code, ollama, open-lovable, openclaw, opencode, opencode-v2, qwen-code, zcode, zcode-cli |

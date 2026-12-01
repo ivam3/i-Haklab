@@ -163,6 +163,7 @@ termux-apk-make
 termux-desktop-bspwm
 termux-desktop-xfce
 termux-docker-qemu
+termux-docker-qemu-x11
 termux-oracle-skill
 testsprite
 tmux
