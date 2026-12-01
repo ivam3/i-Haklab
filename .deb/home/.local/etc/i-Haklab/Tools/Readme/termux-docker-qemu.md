@@ -1,235 +1,150 @@
-# Docker y Virtualización en Termux con `termux-docker-qemu` 🐳💻
+# termux-docker-qemu
 
-El proyecto **`termux-docker-qemu`** (v0.10.0) es una solución de virtualización avanzada desarrollada por **Ivam3** (parte del ecosistema **i-HakLab**) diseñada para ejecutar el demonio de Docker y máquinas virtuales Linux (Alpine) de manera estable y de alto rendimiento dentro de Termux.
+## ¿Qué es termux-docker-qemu?
 
-Esta herramienta resuelve la limitación estructural del kernel de Android (el cual carece de soporte nativo para `cgroups`, namespaces y módulos necesarios para correr Docker nativamente en el dispositivo).
+**termux-docker-qemu** es una herramienta de virtualización empaquetada como `.deb` que ejecuta máquinas virtuales Linux **x86_64** con QEMU desde Termux. Resuelve la limitación del kernel de Android (sin `cgroups` ni namespaces para contenedores) arrancando un Linux completo donde **Docker corre dentro del invitado**, con red VirtIO, disco QCOW2, carpeta compartida 9p y escritorio opcional.
 
----
+Desde la versión **1.0.0** gestiona cuatro perfiles listos para usar:
 
-## ⚠️ Clarificación Importante: `termux-docker-qemu` vs `qemufy`
+| Perfil | Sistema | Imagen | Firmware | Usuario | Puerto SSH |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `alpine` | Alpine Linux 3.23.4 | ISO `alpine-virt` | UEFI | `root` | `2222` |
+| `ubuntu` | Ubuntu 24.04 LTS | minimal cloud (noble) | UEFI | `ubuntu` | `2223` |
+| `kali` | Kali Linux 2026.3 | genericcloud | BIOS | `kali` | `2224` |
+| `debian` | Debian 13 (trixie) | genericcloud | BIOS | `debian` | `2225` |
 
-Es fundamental no confundir estas dos herramientas de virtualización de la suite i-HakLab:
+## ¿Para qué es útil la herramienta?
 
-* **`termux-docker-qemu`**: Diseñado exclusivamente para desplegar e interactuar con máquinas virtuales ligeras de Alpine Linux (x86_64, x86, aarch64, armv7) con soporte nativo de red, aceleración VirtIO y almacenamiento compartido para ejecutar contenedores **Docker** en Termux.
-* **`qemufy`**: Creado específicamente para convertir e importar imágenes de máquinas virtuales de plataformas de retos CTF/ciberseguridad (como **TheHackersLabs**, VulnHub, etc.) originalmente en formatos de VMware (`.vmdk`) o VirtualBox (`.ova`), convirtiéndolas al formato `.qcow2` para auditar localmente en la red desde Termux.
+*   **Docker real en Android:** los contenedores se ejecutan en un kernel Linux completo, sin las limitaciones de `proot` o `udocker`.
+*   **Laboratorios de ciberseguridad:** Kali Linux con `sudo` sin contraseña, ideal para auditorías y prácticas de pentesting desde el teléfono.
+*   **Desarrollo y servidores:** Ubuntu 24.04 y Debian 13 como entornos persistentes para compilar, desplegar servicios o probar aplicaciones.
+*   **Aislamiento:** cada perfil tiene su propio disco, credenciales, puertos e instantáneas; borrar uno no afecta a los demás.
+*   **Transferencia de archivos:** carpeta compartida entre Termux y el invitado mediante 9p, sin servidores de red externos.
+*   **Escritorio opcional:** XFCE dentro de la VM con salida por SDL, VNC o puente TCP, instalable en cualquier momento sin reinstalar el sistema.
 
----
-
-## 🚀 1. Sintaxis de Ejecución y Modos de Operación
-
-La sintaxis del comando permite ejecutar el entorno en modo headless (consola serial/SSH) o con diversos modos de visualización gráfica (SDL, VNC o TCP Bridge), además de gestionar el acceso SSH y las instantáneas del disco:
-
-```bash
-termux-docker-qemu <nombre_sistema>
-termux-docker-qemu <nombre_sistema> x11 [sdl|vnc|tcp]
-termux-docker-qemu <nombre_sistema> ssh [comando...]
-termux-docker-qemu ssh-setup [nombre_sistema]
-termux-docker-qemu <nombre_sistema> snapshot [nombre]
-termux-docker-qemu <nombre_sistema> snapshots
-termux-docker-qemu <nombre_sistema> restore <nombre>
-termux-docker-qemu <nombre_sistema> snapshot-delete <nombre>
-termux-docker-qemu --help
-```
-
-### Modos Disponibles:
-
-1. **Modo Consola / Headless (Recomendado para Docker CLI y SSH)**:
-   ```bash
-   termux-docker-qemu alpine
-   ```
-   *(Ejecuta QEMU en modo `-nographic`. Ideal para consumo mínimo de RAM/CPU. Los servicios y Docker quedan accesibles por `127.0.0.1` o por SSH).*
-
-2. **Menú Interactivo Gráfico**:
-   ```bash
-   termux-docker-qemu alpine x11
-   ```
-   *(Muestra un menú interactivo en la terminal para elegir entre SDL, VNC o TCP Bridge).*
-
-3. **Modo SDL / VirGL 3D (Aceleración GPU por Hardware)**:
-   ```bash
-   termux-docker-qemu alpine x11 sdl
-   ```
-   *(Abre una ventana mediante **Termux:X11** empleando `-device virtio-vga-gl` y `-display sdl,gl=on`. Pasa las instrucciones de renderizado 3D de la VM directamente a la GPU del dispositivo Android. Detecta automáticamente la resolución de pantalla usando `xrandr`).*
-
-4. **Modo Direct X11 TCP Bridge (Ultra Ligero)**:
-   ```bash
-   termux-docker-qemu alpine x11 tcp
-   ```
-   *(Ejecuta QEMU en modo `-nographic` sin sobrecarga de renderizado de cuadros, creando un puente TCP con `socat` en el puerto `6000` hacia el socket UNIX de Termux:X11. Genera el script `/termux2alpine/x11_env.sh` dentro de la VM).*
-   *Uso dentro de Alpine:*
-   ```sh
-   source /termux2alpine/x11_env.sh
-   xfce4-terminal &   # o xfce4-session &
-   ```
-
-5. **Modo VNC**:
-   ```bash
-   termux-docker-qemu alpine x11 vnc
-   ```
-   *(Inicia el servidor VNC integrado de QEMU en `127.0.0.1:5900` para conectarse usando clientes VNC externos como RealVNC).*
-
-6. **Acceso SSH (sin consola gráfica)**:
-   ```bash
-   termux-docker-qemu alpine ssh
-   termux-docker-qemu alpine ssh 'docker ps'
-   ```
-   *(Abre una sesión SSH o ejecuta un comando puntual dentro de la VM. Ver la sección 4).*
-
-7. **Preparar la llave SSH**:
-   ```bash
-   termux-docker-qemu ssh-setup
-   ```
-   *(Crea la llave del dispositivo si no existe y muestra la línea que hay que autorizar dentro del guest. Ver la sección 4).*
-
----
-
-## 📶 2. Mapeo de Puertos por Defecto
-
-Al iniciar la máquina virtual de Alpine, QEMU establece reenvíos de puertos (`hostfwd`) desde el host hacia la interfaz de red interna de la VM. **Por defecto escuchan solo en `127.0.0.1`** (loopback del teléfono):
-
-| Puerto local (Termux) | Puerto interno (VM Alpine) | Servicio / Uso Asignado |
-| :--- | :--- | :--- |
-| **`2222`** | `22` | **SSH** (`ssh root@127.0.0.1 -p 2222`) |
-| **`8080`** | `80` | **HTTP** (Servidores web / Nginx / Apache / Contenedores) |
-| **`2121`** | `21` | **FTP** (Transferencia rápida de archivos) |
-| **`8000`** | `8000` | **API / Dev** (Microservicios o paneles web de desarrollo) |
-| **`1080`** | `1080` | **SOCKS Proxy** / Túneles de red |
-| **`5900`** | `5900` | **VNC** (Escritorio remoto, activo en modo `x11 vnc`) |
-
-*Nota: cada puerto del host se puede cambiar con `QEMU_SSH_PORT`, `QEMU_HTTP_PORT`, `QEMU_FTP_PORT`, `QEMU_APP_PORT`, `QEMU_VNC_PORT` y `QEMU_SOCKS_PORT`.*
-
-*Nota: la red de la VM es SLIRP/NAT con subred fija `10.0.2.0/24` (la guest recibe `10.0.2.15` y ve al host como `10.0.2.2`). Esa IP **no** es accesible desde fuera de la VM: desde Termux siempre se usa `127.0.0.1:<puerto>`.*
-
-*Nota: `QEMU_BIND=0.0.0.0` hace que **todos** los reenvíos escuchen en la red local (útil para conectarse desde una PC con `ssh -p 2222 root@<IP-del-teléfono>`). Como también expone HTTP, FTP, SOCKS y VNC, para uso remoto conviene más un túnel SSH.*
-
----
-
-## ⚡ 3. Arquitectura y Optimizaciones de Rendimiento
-
-`termux-docker-qemu` incluye configuraciones avanzadas de aceleración VirtIO para maximizar la velocidad de lectura/escritura y procesamiento, y se adapta al hardware de cada dispositivo:
-
-* **Multiprocesamiento y CPU**: Usa `min(nproc, 4)` vCPUs (TCG no escala con más núcleos) con el modelo `qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt`. **AVX/AVX2 queda deshabilitado a propósito**: la emulación AVX2 de TCG está incompleta y provoca `Illegal instruction` (afecta a Bun/opencode, partes de Firefox, etc.). Si un programa realmente necesita AVX, usar `QEMU_CPU=max` asumiendo el riesgo.
-* **Memoria RAM Asignada**: Se calcula en cada arranque como la mitad de `MemTotal + SwapTotal` (redondeada y limitada a un rango de **1 GiB a 12 GiB**), así que un teléfono de 4 GiB recibe una guest pequeña y uno de 24 GiB con zram recibe una más grande. Se puede fijar con `QEMU_RAM` (en MiB).
-* **Disco de alto rendimiento**: Emplea almacenamiento en formato nativo **QCOW2** con controlador `virtio-blk-pci`, descartado dinámico (`discard=on`) y `cache=writeback` por defecto (respeta los flushes). `QEMU_CACHE=unsafe` es más rápido pero puede corromper el qcow2 si Android mata QEMU.
-* **Red VirtIO**: Interfaz de red de baja latencia mediante `virtio-net-pci`.
-* **Generación de Entropía (VirtIO-RNG)**: Dispositivo `virtio-rng-pci` integrado para evitar bloqueos por falta de entropía durante la generación de claves SSH, TLS o inicio de contenedores Docker.
-* **Argumentos extra**: `QEMU_EXTRA_ARGS` permite añadir opciones sueltas a QEMU; `QEMU_PRINT=1` imprime el comando ensamblado y sale.
-
----
-
-## 🔐 4. Acceso SSH a la VM
-
-La llave SSH es **por dispositivo**: no viene incluida en el paquete ni se comparte entre usuarios. `ssh-setup` la crea en el primer uso y solo muestra la mitad pública.
-
-### Preparar la llave
+## ¿Cómo se instala en Termux?
 
 ```bash
-termux-docker-qemu ssh-setup
+# Con i-HakLab:
+apt install termux-docker-qemu
+
+# O directamente desde Termux:
+pkg install termux-docker-qemu
+
+termux-docker-qemu --version   # 1.0.0
+termux-docker-qemu list
 ```
 
-* Si no existe, genera un par **ed25519 sin passphrase** en `~/.ssh/id_alpine_qemu` (configurable con `QEMU_SSH_KEY`).
-* Si existe la privada pero falta la `.pub`, la reconstruye en vez de regenerar la llave.
-* Imprime una línea lista para pegar en la consola del guest:
+El `postinst` **no descarga ninguna imagen**: solo deja el launcher y sus recursos en `$PREFIX/share/termux-docker-qemu` (`guest-init.sh`, `x11-setup.sh`, `ashrc.sh`, `answerfile.alpine`) e instala el script `fixer` para reparaciones. Cada VM se crea de forma explícita con `install`, así que `pkg upgrade` nunca borra ni reinicia un invitado existente.
 
-```sh
-apk add openssh
-mkdir -p /root/.ssh && chmod 700 /root/.ssh
-echo 'ssh-ed25519 AAAA... termux-docker-qemu' >> /root/.ssh/authorized_keys
-chmod 600 /root/.ssh/authorized_keys
-rc-update add sshd && rc-service sshd restart
-```
-
-### Conectar
+Las dependencias son `openssh`, `wget`, `curl`, `ca-certificates`, `procps`, `coreutils`, `qemu-utils`, `qemu-common`, `qemu-system-x86-64`, `busybox`, `tar` y `xz-utils`. El modo gráfico del lado del host vive en un paquete aparte:
 
 ```bash
-termux-docker-qemu alpine ssh
-termux-docker-qemu alpine ssh 'docker ps'
+pkg install termux-docker-qemu-x11
 ```
 
-Equivale a `ssh -i ~/.ssh/id_alpine_qemu -p 2222 root@127.0.0.1`. El usuario se cambia con `QEMU_SSH_USER` y el puerto con `QEMU_SSH_PORT`.
+## ¿Cómo se usa? (Ejemplos básicos)
 
----
-
-## 💾 5. Instantáneas del disco (QCOW2)
-
-Las instantáneas internas de QCOW2 son baratas (copy-on-write: solo guardan los bloques modificados) y permiten volver atrás tras una actualización fallida del guest sin reinstalar nada:
+**Ejemplo 1: crear una VM (una sola vez por sistema)**
 
 ```bash
-termux-docker-qemu alpine snapshot antes-de-actualizar
-termux-docker-qemu alpine snapshots
-termux-docker-qemu alpine restore antes-de-actualizar
-termux-docker-qemu alpine snapshot-delete antes-de-actualizar
+termux-docker-qemu install ubuntu          # 30 GiB por defecto
+termux-docker-qemu install kali --size 40
+termux-docker-qemu install debian
 ```
 
-La VM debe estar detenida antes de crear, restaurar o borrar una instantánea.
+En los perfiles cloud (Ubuntu, Kali y Debian) el disco se crea desde la imagen oficial y se aprovisiona solo con **cloud-init**: usuario, contraseña aleatoria, clave SSH, `sudo` sin contraseña, red y Docker. El primer arranque tarda **entre 10 y 25 minutos** porque instala Docker dentro del invitado. `install` no arranca el sistema ya instalado: si el disco existe, solo avisa y termina (usar `--force` para recrearlo).
 
----
+**Ejemplo 2: arrancar y entrar**
 
-## 📁 6. El Volumen Compartido: `termux2alpine`
+```bash
+termux-docker-qemu ubuntu          # consola serie (login con usuario y contraseña)
+termux-docker-qemu ubuntu ssh      # sesión SSH por clave, sin contraseña
+termux-docker-qemu ubuntu ssh 'docker ps'
+```
 
-Para transferir archivos sin necesidad de servidores de red externos, `termux-docker-qemu` configura un volumen compartido mediante VirtFS (protocolo 9p).
+Las credenciales de cada invitado cloud se guardan en `~/.local/share/termux-docker-qemu/<os>/credentials.txt` (modo `600`) y se imprimen al final del `install`:
 
-### Características y Uso:
-* **Ruta en Termux (Host)**:
-  `~/.local/share/termux-docker-qemu/alpine/termux2alpine`
-* **Ruta en Alpine (Guest)**:
-  `/termux2alpine` (automontado al iniciar el sistema a través de `/etc/fstab`).
-* **Sincronización de Terminal**: El script sincroniza automáticamente las dimensiones de las filas y columnas de la terminal (`stty size > screen.txt`) para ajustar el tamaño de pantalla al iniciar la sesión.
-* **Integración de Entorno X11**: En modo TCP Bridge, se escribe automáticamente en este volumen el archivo `x11_env.sh` con la variable `DISPLAY=10.0.2.2:0` (la IP del gateway host en SLIRP).
+```
+User: ubuntu
+Password: 1c6847dd3cdf0b3856ac3cc4a17e0100
+SSH key: ~/.ssh/id_termux_qemu
+SSH command: termux-docker-qemu ubuntu ssh
+```
 
----
+En Alpine el usuario es `root` y la contraseña se elige durante el instalador interactivo (`setup-alpine`). Para habilitar SSH por clave allí: `termux-docker-qemu alpine ssh-setup`.
 
-## ⚙️ 7. Instalación y Actualizaciones
+**Ejemplo 3: escritorio gráfico**
 
-Al instalar puedes elegir la arquitectura (`x86_64`, `x86`, `aarch64`,
-`armv7`) y la versión de Alpine Linux (desde **v3.16** hasta **v3.24**).
+```bash
+termux-docker-qemu ubuntu x11-setup   # instala XFCE dentro del invitado
+termux-docker-qemu ubuntu x11 vnc     # VNC en 127.0.0.1:5901
+termux-docker-qemu ubuntu x11 sdl     # ventana con Termux:X11
+termux-docker-qemu ubuntu x11 tcp     # puente X11 por socat (más ligero)
+```
 
-La máquina virtual queda preconfigurada con:
+`x11 vnc` no necesita Termux:X11; `sdl` y `tcp` sí (`termux-docker-qemu-x11`, ver `termux-docker-qemu-x11.md`).
 
-1. **Red y DNS listos** para salir a internet sin tocar nada.
-2. **Carpeta compartida** con Termux en `/termux2alpine` (montada sola al arrancar).
-3. **Docker instalado y arrancado** como servicio (listo para `docker run`).
-4. Opcionalmente, **entorno gráfico completo** (XFCE4, terminal, Firefox) con aceleración 3D, y terminal `tmux`.
+**Ejemplo 4: instantáneas del disco**
 
-### Actualizar sin perder datos
+```bash
+termux-docker-qemu ubuntu snapshot antes-de-actualizar
+termux-docker-qemu ubuntu snapshots
+termux-docker-qemu ubuntu restore antes-de-actualizar
+termux-docker-qemu ubuntu snapshot-delete antes-de-actualizar
+```
 
-Desde la **v0.10.0** el paquete nunca borra la VM:
+Son instantáneas internas de QCOW2 (solo guardan los bloques modificados). La VM debe estar apagada.
 
-* El `prerm` no elimina nada (solo muestra dónde están los datos si desinstalas).
-* Si al instalar ya existe un `*.qcow2`, el `postinst` termina de inmediato con *"Existing data was not modified"*.
-* Para volver a ver los menús de instalación sin borrar el disco: `TERMUX_DOCKER_QEMU_REINSTALL=1 pkg reinstall termux-docker-qemu`.
-* Para empezar de cero, borra el disco a mano (`rm -f ~/.local/share/termux-docker-qemu/alpine/alpine.qcow2`) y reinstala.
+**Ejemplo 5: administración**
 
-> ⚠️ Si vienes de **0.9.5 o anterior**, ese `prerm` sí borraba la VM al actualizar. Antes de `pkg upgrade`, neutralízalo temporalmente:
-> ```bash
-> : > "$PREFIX/var/lib/dpkg/info/termux-docker-qemu.prerm"
-> ```
-> y haz una instantánea/copia del `.qcow2` por si acaso.
+```bash
+termux-docker-qemu list             # estado de los cuatro perfiles
+termux-docker-qemu remove debian    # borra disco, seed e instantáneas (pide confirmación)
+termux-docker-qemu ssh-setup ubuntu # muestra la clave y las credenciales
+```
 
----
+**Puertos reenviados (solo en `127.0.0.1`)**
 
-## 🛠️ 8. Atajos de Teclado Útiles (QEMU)
+| Servicio | Alpine | Ubuntu | Kali | Debian | Destino |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| SSH | `2222` | `2223` | `2224` | `2225` | `22` |
+| HTTP | `8080` | `8081` | `8082` | `8083` | `80` |
+| FTP | `2121` | `2122` | `2123` | `2124` | `21` |
+| App / dev | `8000` | `8001` | `8002` | `8003` | `8000` |
+| SOCKS | `1080` | `1081` | `1082` | `1083` | `1080` |
+| VNC | `5900` | `5901` | `5902` | `5903` | `5900` |
 
-Cuando la VM se ejecuta en modo consola / headless (`-nographic`):
+Todos se pueden cambiar con `QEMU_SSH_PORT`, `QEMU_HTTP_PORT`, `QEMU_FTP_PORT`, `QEMU_APP_PORT`, `QEMU_SOCKS_PORT` y `QEMU_VNC_PORT`. `QEMU_BIND=0.0.0.0` los expone en la red local (mejor usar un túnel SSH).
 
-| Combinación | Acción |
+**Variables de entorno más útiles**
+
+| Variable | Efecto |
 | :--- | :--- |
-| **`Ctrl + a` seguido de `x`** | Forzar salida y cerrar la emulación QEMU |
-| **`Ctrl + a` seguido de `h`** | Mostrar el menú de ayuda y consola de monitoreo de QEMU |
+| `QEMU_RAM` | RAM del invitado en MiB (por defecto mitad de `MemTotal+SwapTotal`, tope 4096) |
+| `QEMU_SMP` | vCPUs (por defecto `min(nproc, 4)`) |
+| `QEMU_CPU` | modelo de CPU (`qemu64` con SSE4.x y sin AVX por defecto) |
+| `QEMU_CACHE` | `writeback` (por defecto), `unsafe` o `none` |
+| `QEMU_FIRMWARE` | `uefi` o `bios`, si se quiere forzar |
+| `QEMU_SSH_KEY` | clave privada (por defecto `~/.ssh/id_termux_qemu`) |
+| `QEMU_EXTRA_ARGS` | argumentos extra para `qemu-system-x86_64` |
+| `QEMU_PRINT=1` | imprime el comando QEMU ensamblado y sale |
+
+**Docker y carpeta compartida**
+
+Docker queda instalado y habilitado en el primer arranque (`docker ps`, usuario en el grupo `docker`). El volumen compartido se monta en `/termux2<os>` (por ejemplo `/termux2ubuntu`) y se corresponde con `~/.local/share/termux-docker-qemu/<os>/termux2<os>` en Termux. El launcher escribe `screen.txt` en esa carpeta y el invitado ajusta el tamaño de la consola (`stty`) al iniciar sesión.
+
+## Consideraciones Adicionales
+
+*   **Kali y Debian no tienen carpeta compartida:** sus kernels cloud no incluyen los módulos 9p, así que `/termux2kali` y `/termux2debian` no se montan y tampoco se aplica el `stty`. Para pasar archivos usa `scp -P 2224` (Kali) o `scp -P 2225` (Debian), o instala `linux-image-amd64` dentro del invitado.
+*   **`install` no arranca la VM:** crea el disco y provisiona. Para usar el sistema: `termux-docker-qemu <os>`. Un `install` repetido sin `--force` solo avisa y sale con código 0.
+*   **Alpine es interactivo:** el instalador pide contraseña de `root` y el disco se crea antes de `setup-alpine`. Si abandonas la instalación, el perfil queda con un disco vacío marcado como "already installed"; recupéralo con `install alpine --force`.
+*   **AVX desactivado a propósito:** TCG emula AVX/AVX2 de forma incompleta y provoca `Illegal instruction` (Bun, partes de Firefox). Usa `QEMU_CPU=max` solo si lo necesitas y asumes el riesgo.
+*   **`QEMU_CACHE=unsafe`** acelera la escritura, pero puede corromper el `.qcow2` si Android mata QEMU.
+*   **Rendimiento:** usa `termux-wake-lock` antes de un primer arranque o un `apt upgrade` largo; sin él Android puede suspender el proceso.
+*   **Puertos ocupados:** cada perfil tiene su propio offset, pero dos instancias del mismo perfil colisionan; cambia los puertos o detén la otra VM.
+*   **Requisitos:** Android con Termux (arm64 recomendado); QEMU emula x86_64 por software (TCG), no hay aceleración KVM. Con 4 GiB de RAM el invitado recibe ~2 GiB.
+*   **Actualizaciones:** el paquete nunca toca los discos existentes. `remove` es la única orden que borra datos y siempre pide confirmación (o `--force`).
 
 ---
-
-## 📦 9. Información del Paquete
-
-| Campo | Detalle |
-| :--- | :--- |
-| **Nombre** | `termux-docker-qemu` |
-| **Versión** | `0.10.0` |
-| **Arquitectura** | `all` |
-| **Mantenedor** | [Ivam3](https://t.me/Ivam3_Bot) |
-| **Ecosistema** | Parte de [i-HakLab](https://github.com/Ivam3/i-HakLab) / termux-packages |
-| **Dependencias** | `openssh`, `wget`, `samba`, `procps`, `coreutils`, `xorg-xrandr`, `xfwm4`, `xdotool`, `termux-x11-nightly`, `qemu-utils`, `qemu-common`, `qemu-system-x86-64` |
-
----
-
-*Nota: Herramienta integrada en el ecosistema i-Haklab.*
+*Nota: Herramienta integrada en el ecosistema i-Haklab para ejecutar Docker y máquinas virtuales Linux x86_64 desde Termux.*
