@@ -1,6 +1,6 @@
 {
   "name": "i-haklab",
-  "version": "3.13.35",
+  "version": "3.13.36",
   "arch": "all",
   "homepage": "https://github.com/ivam3/i-Haklab",
   "maintainer": "Ivam3 <https://t.me/Ivam3_Bot>",
@@ -261,6 +261,7 @@
     "home/.local/etc/i-Haklab/Tools/Readme/termux-desktop-bspwm.md": "/data/data/com.termux/files/home/.local/etc/i-Haklab/Tools/Readme/termux-desktop-bspwm.md",
     "home/.local/etc/i-Haklab/Tools/Readme/termux-desktop-xfce.md": "/data/data/com.termux/files/home/.local/etc/i-Haklab/Tools/Readme/termux-desktop-xfce.md",
     "home/.local/etc/i-Haklab/Tools/Readme/termux-docker-qemu.md": "/data/data/com.termux/files/home/.local/etc/i-Haklab/Tools/Readme/termux-docker-qemu.md",
+    "home/.local/etc/i-Haklab/Tools/Readme/termux-docker-qemu-x11.md": "/data/data/com.termux/files/home/.local/etc/i-Haklab/Tools/Readme/termux-docker-qemu-x11.md",
     "home/.local/etc/i-Haklab/Tools/Readme/termux-oracle-skill.md": "/data/data/com.termux/files/home/.local/etc/i-Haklab/Tools/Readme/termux-oracle-skill.md",
     "home/.local/etc/i-Haklab/Tools/Readme/testsprite.md": "/data/data/com.termux/files/home/.local/etc/i-Haklab/Tools/Readme/testsprite.md",
     "home/.local/etc/i-Haklab/Tools/Readme/tigervnc.md": "/data/data/com.termux/files/home/.local/etc/i-Haklab/Tools/Readme/tigervnc.md",
