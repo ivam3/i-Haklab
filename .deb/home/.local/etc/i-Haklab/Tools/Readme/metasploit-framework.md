@@ -36,8 +36,13 @@ El Metasploit Framework se interactúa principalmente a través de su interfaz d
 
 Metasploit viene preinstalado en distribuciones como Kali Linux. En otros sistemas operativos (Windows, macOS), se puede descargar e instalar desde el sitio web oficial de Rapid7.
 
+En Termux se instala desde el APT de i-HakLab; el `postinst` descarga el
+framework, compila las gemas y prepara la base de datos PostgreSQL
+(`msf_database`):
+
 ```bash
-# En Kali Linux, simplemente inicia:
+pkg update
+pkg install metasploit-framework
 msfconsole
 ```
 
@@ -103,6 +108,37 @@ msfconsole
 -   **Ética y Legalidad:** Metasploit Framework es una herramienta ofensiva extremadamente potente. Su uso debe ser **estrictamente ético y legal**, siempre con el permiso explícito y por escrito del propietario del sistema objetivo. El uso no autorizado es ilegal y puede tener graves consecuencias.
 -   **Actualizaciones:** Debido a la constante aparición de nuevas vulnerabilidades, es crucial mantener Metasploit Framework actualizado para asegurar su efectividad.
 -   **Recursos del Sistema:** Metasploit puede consumir una cantidad considerable de recursos del sistema, especialmente durante ataques complejos.
+
+## Solución de problemas en Termux
+
+-   **`bundle install` no genera `Gemfile.lock`:** el paquete ya no fija
+    `nokogiri 1.18.10`. Las versiones actuales de Metasploit usan Rails 8.1 y
+    necesitan `nokogiri >= 1.19.5`; un pin antiguo deja el grafo de dependencias
+    sin solución.
+-   **Falla la compilación de `sqlite3`:** se compila contra la librería del
+    sistema (`--enable-system-libraries`), porque Termux ya incluye
+    `libsqlite3` y el SQLite embebido requiere `mini_portile2`.
+-   **`msfconsole` indica `No database driver installed`:** el `postinst`
+    duplicaba `**@timestamp_decoder.to_h` y generaba `****...`, lo que rompía
+    `postgresql_adapter.rb`. El parche ya no se aplica: ActiveRecord 8.1 lo
+    trae correctamente.
+-   **El usuario del sistema no existe como rol de PostgreSQL:** ocurre cuando
+    el clúster se restauró desde otra instalación. El wrapper de `msfconsole`
+    y el `postinst` detectan un superusuario existente; si no lo encuentran,
+    usan el modo mono-usuario de PostgreSQL para crear el rol actual.
+-   **Reinstalar el paquete:** el `postinst` elimina y vuelve a clonar el
+    framework para no conservar código viejo, y luego instala las gemas.
+-   **Regenerar el lanzador con `fixer`:** si una actualización dejó un
+    `msfconsole` viejo, ejecuta `fixer` → `RuGiR` → opción `01`. Vuelve a crear
+    `$PREFIX/bin/msfconsole` con la detección de superusuario y el arranque de
+    PostgreSQL ya corregidos.
+
+Verificación rápida:
+
+```bash
+msfconsole --version
+msfconsole -q -x "db_status; exit"
+```
 
 ---
 *Nota: Herramienta integrada en el ecosistema i-Haklab.*

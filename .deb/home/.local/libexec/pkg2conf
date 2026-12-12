@@ -855,15 +855,292 @@ startxfce4
 		CONF
 		;; # --->  Nuevo comando 
 
+    thefuck)
+        # thefuck 3.32 is the last PyPI release and predates several breakages:
+        #   - `imp.load_source` (removed in Python 3.12)
+        #   - `distutils.spawn.find_executable` (gone in 3.14)
+        #   - Android blocks /proc/stat and '/' listings, so psutil (shell and
+        #     child-process detection), cd_correction crash; a slow command
+        #     also dies while walking its children in rerun.py.
+        # It also ignores $SHELL (only TF_SHELL) and lets a crashing rule
+        # take down the whole corrector. All patches below are idempotent:
+        # pkg2conf can be re-run safely after every `pip install -U thefuck`.
+        python3 - <<'PY' 2>>"$LOGFILE"
+import importlib.util
+import os
+import sys
+
+spec = importlib.util.find_spec("thefuck")
+if spec is None or not spec.origin:
+    print("[!] thefuck is not installed for python3")
+    raise SystemExit(1)
+base = os.path.dirname(spec.origin)
+
+SHIM = '''import importlib.util
+import os
+import sys
+
+
+def load_source(name, pathname):
+    """Drop-in replacement for imp.load_source (removed in Python 3.12)."""
+    spec = importlib.util.spec_from_file_location(name, pathname)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+'''
+
+PATCHES = [
+    ("conf.py", [
+        ("from imp import load_source\nimport os\nimport sys", SHIM),
+    ]),
+    ("types.py", [
+        ("from imp import load_source\nimport os\nimport sys\n"
+         "from . import logs\nfrom .shells import shell\n"
+         "from .conf import settings",
+         "import os\nimport sys\nfrom . import logs\nfrom .shells import shell\n"
+         "from .conf import settings, load_source"),
+        ('''        new_commands = self.get_new_command(command)
+        if not isinstance(new_commands, list):
+            new_commands = (new_commands,)
+        for n, new_command in enumerate(new_commands):
+            yield CorrectedCommand(script=new_command,
+                                   side_effect=self.side_effect,
+                                   priority=(n + 1) * self.priority)''',
+         '''        try:
+            new_commands = self.get_new_command(command)
+            if not isinstance(new_commands, list):
+                new_commands = (new_commands,)
+            for n, new_command in enumerate(new_commands):
+                yield CorrectedCommand(script=new_command,
+                                       side_effect=self.side_effect,
+                                       priority=(n + 1) * self.priority)
+        except Exception:
+            # A crashing rule must not take the whole corrector down
+            logs.rule_failed(self, sys.exc_info())'''),
+    ]),
+    ("rules/cd_correction.py", [
+        ('''def _get_sub_dirs(parent):
+    """Returns a list of the child directories of the given parent directory"""
+    return [child for child in os.listdir(parent) if os.path.isdir(os.path.join(parent, child))]''',
+         '''def _get_sub_dirs(parent):
+    """Returns a list of the child directories of the given parent directory"""
+    try:
+        children = os.listdir(parent)
+    except OSError:
+        # Termux/Android: '/' and other dirs can be unreadable
+        return []
+    return [child for child in children
+            if os.path.isdir(os.path.join(parent, child))]'''),
+    ]),
+    ("output_readers/rerun.py", [
+        ('''    except TimeoutExpired:
+        for child in proc.children(recursive=True):
+            _kill_process(child)''',
+         '''    except TimeoutExpired:
+        try:
+            children = proc.children(recursive=True)
+        except (AccessDenied, OSError):
+            # Android restricts /proc, the child tree may be unreadable
+            children = ()
+        for child in children:
+            _kill_process(child)'''),
+    ]),
+    ("system/unix.py", [
+        ("from distutils.spawn import find_executable",
+         "from shutil import which as find_executable"),
+    ]),
+    ("shells/__init__.py", [
+        ("import os\nfrom psutil import Process\n",
+         "import os\nfrom psutil import Process, Error as PsutilError\n"),
+        ('''def _get_shell_from_env():
+    name = os.environ.get('TF_SHELL')
+
+    if name in shells:''',
+         '''def _get_shell_from_env():
+    name = os.environ.get('TF_SHELL') or os.path.splitext(
+        # Termux/Android: /proc can't be inspected, so trust $SHELL
+        os.path.basename(os.environ.get('SHELL', '')))[0]
+
+    if name in shells:'''),
+        ('''def _get_shell_from_proc():
+    proc = Process(os.getpid())
+
+    while proc is not None and proc.pid > 0:
+        try:
+            name = proc.name()
+        except TypeError:
+            name = proc.name
+
+        name = os.path.splitext(name)[0]
+
+        if name in shells:
+            return shells[name]()
+
+        try:
+            proc = proc.parent()
+        except TypeError:
+            proc = proc.parent
+
+    return Generic()''',
+         '''def _get_shell_from_proc():
+    try:
+        proc = Process(os.getpid())
+
+        while proc is not None and proc.pid > 0:
+            try:
+                name = proc.name()
+            except TypeError:
+                name = proc.name
+
+            name = os.path.splitext(name)[0]
+
+            if name in shells:
+                return shells[name]()
+
+            try:
+                proc = proc.parent()
+            except TypeError:
+                proc = proc.parent
+    except (PsutilError, OSError, TypeError):
+        # Android restricts /proc (boot_time reads /proc/stat)
+        pass
+
+    return Generic()'''),
+    ]),
+    ("entrypoints/not_configured.py", [
+        ("from psutil import Process  # noqa: E402",
+         "from psutil import Process, Error as PsutilError  # noqa: E402"),
+        ('''def _get_shell_pid():
+    """Returns parent process pid."""
+    proc = Process(os.getpid())
+
+    try:
+        return proc.parent().pid
+    except TypeError:
+        return proc.parent.pid''',
+         '''def _get_shell_pid():
+    """Returns parent process pid."""
+    try:
+        proc = Process(os.getpid())
+
+        try:
+            return proc.parent().pid
+        except TypeError:
+            return proc.parent.pid
+    except (PsutilError, OSError, TypeError):
+        # Android restricts /proc, fall back to the POSIX ppid
+        return os.getppid()'''),
+    ]),
+]
+
+changed = 0
+for relpath, replacements in PATCHES:
+    path = os.path.join(base, relpath)
+    if not os.path.exists(path):
+        print("[!] thefuck: %s not found" % relpath)
+        continue
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    original = text
+    for old, new in replacements:
+        if old in text:
+            text = text.replace(old, new)
+        elif new not in text:
+            print("[!] thefuck: %s has an unrecognised layout" % relpath)
+    if text == original:
+        continue
+    with open(path + ".bak", "w", encoding="utf-8") as fh:
+        fh.write(original)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    changed += 1
+
+print("[✔] thefuck patches applied (%d file(s))" % changed
+      if changed else "[✔] thefuck patches already in place")
+PY
+        # Shell-agnostic runner: ~/.local/bin/fuck works from fish, bash and
+        # zsh (no functions/aliases). It ships with the package; download it
+        # again when missing so `fuck` keeps working after a partial install.
+        fuckBin="${HOME}/.local/bin/fuck"
+        if [[ ! -x "$fuckBin" ]]; then
+            mkdir -p "${HOME}/.local/bin"
+            curl -fsSL "$iHDB/.local/bin/fuck" -o "$fuckBin" 2>>"$LOGFILE" \
+                && chmod +x "$fuckBin"
+        fi
+        [[ -x "$fuckBin" ]] || echo "[!] ~/.local/bin/fuck is missing"
+        # i-Haklab-specific corrections: i-Haklab subcommands, `show` args,
+        # `about <tool>` names, the command name itself and apt tool names.
+        ruleDir="${HOME}/.config/thefuck/rules"
+        mkdir -p "$ruleDir"
+        for rule in ihaklab_command ihaklab_subcommand ihaklab_tool \
+                    ihaklab_show ihaklab_apt_tool; do
+            [[ -s "$ruleDir/$rule.py" ]] || \
+                curl -fsSL "$iHDB/.config/thefuck/rules/$rule.py" \
+                    -o "$ruleDir/$rule.py" 2>>"$LOGFILE"
+            [[ -s "$ruleDir/$rule.py" ]] || \
+                echo "[!] missing rule: $ruleDir/$rule.py"
+        done
+        # thefuck honours $XDG_CONFIG_HOME; mirror the rules when it is set.
+        if [[ -n "${XDG_CONFIG_HOME:-}" && "$XDG_CONFIG_HOME" != "${HOME}/.config" ]]; then
+            mkdir -p "$XDG_CONFIG_HOME/thefuck/rules"
+            cp -f "$ruleDir"/ihaklab_*.py "$XDG_CONFIG_HOME/thefuck/rules/" 2>/dev/null
+        fi
+        # Remove leftovers from the old fish-only setup.
+        fishFunc="${HOME}/.config/fish/functions/fuck.fish"
+        if [[ -f "$fishFunc" ]] && grep -q 'fucked_up_command' "$fishFunc"; then
+            rm -f "$fishFunc"
+        fi
+        sed -i '\#^thefuck --alias | source$#d' "${HOME}/.config/fish/config.fish" 2>/dev/null
+        # `fuck` must resolve to the i-HakLab runner, not to thefuck's own
+        # "alias not configured" binary under $PREFIX.
+        if [[ "$(command -v fuck 2>/dev/null)" == "$fuckBin" ]]; then
+            echo "[✔] fuck runner active: $fuckBin"
+        else
+            echo "[!] 'fuck' resolves to '$(command -v fuck)'; put ~/.local/bin first in PATH"
+        fi
+        if thefuck --version >>"$LOGFILE" 2>&1; then
+            # thefuck writes --version to stderr
+            echo "[✔] $(thefuck --version 2>&1 | head -1)"
+            # end-to-end check of the i-Haklab rules
+            suggestion="$(thefuck -y "i-Haklab abot opencode" 2>/dev/null | tail -1)"
+            [[ "$suggestion" == "i-Haklab about opencode" ]] && \
+                echo "[✔] i-Haklab corrections active (i-Haklab abot -> about)" || \
+                echo "[!] i-Haklab corrections not loaded, check $LOGFILE"
+            echo "[💡] Type 'fuck' after a failed command (fish/bash/zsh)"
+        else
+            echo "[✘] thefuck smoke test failed, check $LOGFILE"
+        fi
+        ;; # --->  Nuevo comando 
+
 	tmux)
+        TMUXCONF="${HOME}/.config/tmux/.tmux.conf"
+        TMUXPLUG="${HOME}/.config/tmux/plugins"
         [[ ! -d "${HOME}/.config/tmux" ]] && { mkdir -p "${HOME}/.config/tmux";}
         [[ -d ${HOME}/.tmux ]] && { rm -rf ${HOME}/.tmux;}
 
         curl -fsSL $iHDB/.config/tmux/tmux.conf.zip -o ${TMPDIR}/tmux.conf.zip
         unzip -qq -o ${TMPDIR}/tmux.conf.zip -d "${HOME}/.config/tmux" && rm "${TMPDIR}/tmux.conf.zip"
-        
-        ln -s -f "${HOME}/.config/tmux/.tmux.conf" 2>>$LOGFILE
-        sed -i "11a set-option -g default-shell ${PREFIX}/bin/fish" "${HOME}/.config/tmux/.tmux.conf"
+
+        # Termux no tiene /usr/bin/env: TPM y tmux-power no arrancan con el
+        # shebang original y dejan el panel en view-mode (sin aceptar teclas).
+        if [[ -d "$TMUXPLUG" ]]; then
+            find "$TMUXPLUG" -type f -exec grep -l '^#!/usr/bin/env ' {} + 2>/dev/null \
+                | while IFS= read -r f; do termux-fix-shebang "$f"; done
+        fi
+
+        # TPM resuelve ~/.tmux/plugins (o el XDG_CONFIG_HOME de OpenCode) en vez
+        # de ~/.config/tmux/plugins. Fijamos la ruta real antes de cargar plugins.
+        if ! grep -q 'TMUX_PLUGIN_MANAGER_PATH' "$TMUXCONF"; then
+            sed -i "1i set-environment -g TMUX_PLUGIN_MANAGER_PATH \"${TMUXPLUG}/\"" "$TMUXCONF"
+        fi
+
+        # el ln original no indicaba destino: solo funcionaba desde $HOME
+        ln -sfn "$TMUXCONF" "${HOME}/.tmux.conf"
+
+        # no acumular default-shell en cada ejecucion de pkg2conf
+        sed -i "\|^set-option -g default-shell |d" "$TMUXCONF"
+        sed -i "11a set-option -g default-shell ${PREFIX}/bin/fish" "$TMUXCONF"
         printf "[!] Press Ctrl+b+shift+I to load the tmux settings\n"
 	    ;; # --->  Nuevo comando 
 

@@ -165,6 +165,7 @@ termux-docker-qemu:Utilities
 termux-docker-qemu-x11:Utilities
 termux-oracle-skill:MCP & Skills
 testsprite:MCP & Skills
+thefuck:Utilities
 tmux:Utilities
 translate-shell:Utilities
 twifo-cli:OSINT

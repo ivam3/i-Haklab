@@ -138,5 +138,31 @@ Dentro del prompt de `psql`, puedes ejecutar comandos SQL. Cada sentencia SQL de
 -   **Extensibilidad:** PostgreSQL permite crear funciones personalizadas, tipos de datos, operadores e incluso lenguajes de programación.
 -   **Comunidad:** Cuenta con una comunidad muy activa y una excelente documentación, lo que facilita encontrar ayuda y recursos.
 
+## PostgreSQL en Termux
+
+-   El clúster vive en `$PREFIX/var/lib/postgresql` y se controla con
+    `pg_ctl -D "$PREFIX/var/lib/postgresql" start|stop|status`.
+-   Si los datos se restauraron desde otra instalación de Termux, el clúster
+    conserva el superusuario del UID anterior y el usuario actual puede no
+    existir como rol. Comprueba con:
+
+    ```bash
+    psql -U <superusuario> -d postgres -c '\du'
+    ```
+
+-   Si no conoces el superusuario, entra en modo mono-usuario (sin
+    autenticación) y crea el rol actual:
+
+    ```bash
+    pg_ctl -D "$PREFIX/var/lib/postgresql" stop -m fast
+    printf 'CREATE ROLE "%s" LOGIN SUPERUSER;\n' "$(id -un)" \
+      | postgres --single -D "$PREFIX/var/lib/postgresql" postgres
+    pg_ctl -D "$PREFIX/var/lib/postgresql" start --silent
+    ```
+
+-   Indica siempre `-d postgres` al crear roles o bases de datos: sin `-d`,
+    `psql` intenta conectarse a una base con el nombre del usuario, que puede
+    no existir.
+
 ---
 *Nota: Herramienta integrada en el ecosistema i-Haklab.*

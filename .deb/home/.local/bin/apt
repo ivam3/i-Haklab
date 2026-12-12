@@ -46,7 +46,7 @@ if [[ "$1" == "install" || "$1" == "reinstall" || "$1" == "search" ]]; then
     for i in "${@:2}"; do
         case "$i" in
             # PYTHON MODULES
-            bloodhound|frida|h8mail|hashid|holehe|mvt|objection|octosuite|orbitaldump|osrframework|phoneintel|scrapy|shodan|snscrape|speedtest-cli|sqlmap|wfuzz)
+            bloodhound|frida|h8mail|hashid|holehe|mvt|objection|octosuite|orbitaldump|osrframework|phoneintel|scrapy|shodan|snscrape|speedtest-cli|sqlmap|thefuck|wfuzz)
                 [[ "$1" == "search" ]] && { search_wrapper  "$i"; continue;}
                 install_wrapper "python3 -m pip install" "$i" "python module"
                 continue

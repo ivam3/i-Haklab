@@ -24,3 +24,10 @@ ZSH_PLUGINS="$HOME/.local/share/zsh/plugins"
 
 # Basic prompt
 PROMPT="%F{green}$USER@i-Haklab%f:%F{blue}%~%f$ "
+
+# History: append every command immediately so `fuck` (external runner)
+# reads the latest one, even while the command is still on screen.
+HISTFILE="${HISTFILE:-$HOME/.zsh_history}"
+(( HISTSIZE >= 2000 )) || HISTSIZE=2000
+(( SAVEHIST >= 2000 )) || SAVEHIST=2000
+setopt INC_APPEND_HISTORY

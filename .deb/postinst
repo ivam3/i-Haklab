@@ -24,7 +24,7 @@ s2=$(df|grep "fuse"|grep -iv emulated|awk -F " " '{print $6}')
 }
 
 echo "Installing required python modules (It could take a while) ...";$z
-for module in beautifulsoup4 betrufflehog frida pipenv pyyaml shodan speedtest-cli wheel;do
+for module in beautifulsoup4 betrufflehog frida pipenv pyyaml shodan speedtest-cli thefuck wheel;do
 	python3 -m pip --no-color --quiet --no-cache-dir install $module 2>>$LOGFILE
 done
 
@@ -89,6 +89,10 @@ done
 echo "Installing nls ..."
 source ${HOME}/.local/etc/i-Haklab/envvariables
 go install github.com/nolight132/nls/cmd/nls@latest
+
+# INSTALLING 'FUCK' COMMAND (SUGGESTS CORRECT COMMAND IF YOU MISSPELL)
+echo "Installing thefuck ..."
+bash ${HOME}/.local/libexec/pkg2conf thefuck 2>>$LOGFILE
 
 # SET ROOT USER IF DEVICE IS ROOTED
 if chk-root;then

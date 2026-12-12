@@ -61,18 +61,51 @@ METASPLOIT_PATH="${PREFIX}/opt/metasploit-framework"
 export LD_PRELOAD="${BIGDECIMAL}:\$LD_PRELOAD"
 case "\$SCRIPT_NAME" in
         msfconsole)
-                if [ ! -d "$PREFIX/var/lib/postgresql" ];then
-                        mkdir -p "$PREFIX/var/lib/postgresql"
-                        initdb "${PREFIX}/var/lib/postgresql"
+                PGDATA_DIR="${PREFIX}/var/lib/postgresql"
+                mkdir -p "\$PGDATA_DIR"
+                if ! pg_ctl -D "\$PGDATA_DIR" start --silent >/dev/null 2>&1; then
+                        initdb "\$PGDATA_DIR" >/dev/null 2>&1
+                        pg_ctl -D "\$PGDATA_DIR" start --silent >/dev/null 2>&1
                 fi
-                if ! pg_ctl -D "${PREFIX}/var/lib/postgresql" status > /dev/null 2>&1; then
-                        pg_ctl -D "${PREFIX}/var/lib/postgresql" start --silent
+                # The cluster may have been created by another Android UID
+                # (restored data), so the current user may not be a role yet.
+                pg_admin=""
+                for candidate in "\$(id -un)" postgres root; do
+                        if psql -U "\$candidate" -d postgres -tAc "SELECT 1" >/dev/null 2>&1; then
+                                pg_admin="\$candidate"; break
+                        fi
+                done
+                if [ -z "\$pg_admin" ]; then
+                        pg_uid="\$(stat -c %u "\$PGDATA_DIR" 2>/dev/null)"
+                        if [ -n "\$pg_uid" ]; then
+                                pg_owner="\$(awk -F: -v u="\$pg_uid" '\$3==u{print \$1}' /etc/passwd 2>/dev/null | head -n1)"
+                                for candidate in "\$pg_owner" "u0_a\$((pg_uid-10000))"; do
+                                        [ -n "\$candidate" ] || continue
+                                        if psql -U "\$candidate" -d postgres -tAc "SELECT 1" >/dev/null 2>&1; then
+                                                pg_admin="\$candidate"; break
+                                        fi
+                                done
+                        fi
                 fi
-                if [ -z "\$(psql postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='msf'")" ];then
-                        createuser msf
+                if [ -z "\$pg_admin" ]; then
+                        # Last resort: superuser role unknown. Single-user mode
+                        # bypasses authentication and can create our role.
+                        pg_ctl -D "\$PGDATA_DIR" stop -m fast >/dev/null 2>&1
+                        printf 'CREATE ROLE "%s" LOGIN SUPERUSER;\n' "\$(id -un)" | postgres --single -D "\$PGDATA_DIR" postgres >/dev/null 2>&1
+                        pg_ctl -D "\$PGDATA_DIR" start --silent >/dev/null 2>&1
+                        pg_admin="\$(id -un)"
                 fi
-                if [ -z "\$(psql -l | grep msf_database)" ];then
-                        createdb msf_database
+                pg_psql() {
+                        if [ -n "\$pg_admin" ]; then psql -U "\$pg_admin" "\$@"; else psql "\$@"; fi
+                }
+                if [ -n "\$pg_admin" ] && [ -z "\$(pg_psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='\$(id -un)'")" ]; then
+                        pg_psql -d postgres -c "CREATE ROLE \"\$(id -un)\" LOGIN SUPERUSER" >/dev/null 2>&1
+                fi
+                if [ -z "\$(pg_psql -d postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='msf'")" ];then
+                        pg_psql -d postgres -c "CREATE ROLE msf LOGIN" >/dev/null 2>&1
+                fi
+                if [ -z "\$(pg_psql -d postgres -l | grep msf_database)" ];then
+                        pg_psql -d postgres -c "CREATE DATABASE msf_database OWNER msf" >/dev/null 2>&1
                 fi
                 exec ruby "\$METASPLOIT_PATH/\$SCRIPT_NAME" "\$@"
                 ;;

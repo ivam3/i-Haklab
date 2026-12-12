@@ -1,0 +1,135 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# i-HakLab `fuck` - shell-agnostic front-end for thefuck.
+#
+# Works from fish, bash and zsh (the i-Haklab shells) without aliases or
+# per-shell functions: it reads the last command from the shell history,
+# asks thefuck for a correction and runs it.
+#
+# Usage:
+#   fuck                 correct the previous command (from history)
+#   fuck <command...>    correct an explicit command
+#   fuck -y              non-interactive (accept the first suggestion)
+#   fuck --version       any thefuck flag is passed through unchanged
+
+set -o pipefail
+
+# --- flags ---------------------------------------------------------------
+# Informational/one-shot flags are thefuck's job, pass them straight through.
+case "${1:-}" in
+    -v|--version|-h|--help|-a|--alias|-l|--shell-logger|--enable-experimental-instant-mode)
+        exec thefuck "$@"
+        ;;
+esac
+
+# Correction modifiers (auto-accept, repeat, debug) keep working together with
+# the history lookup performed below.
+opts=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -y|--yes|--yeah|--hard|-r|--repeat|-d|--debug)
+            opts+=("$1"); shift
+            ;;
+        --force-command)
+            opts+=("$1" "${2:-}"); shift 2
+            ;;
+        --) shift; break
+            ;;
+        *) break
+            ;;
+    esac
+done
+
+if ! command -v thefuck >/dev/null 2>&1; then
+    printf '[_>] thefuck is not installed. Run: apt install thefuck\n' >&2
+    exit 1
+fi
+
+# The shell whose history/syntax we must use. Checking our parent process is
+# the most reliable way: it also works when bash runs inside fish, or when
+# $SHELL is stale (e.g. sudo, nested shells).
+ih_detect_shell() {
+    local name
+    name="$(ps -o comm= -p "$PPID" 2>/dev/null)"
+    name="${name##*/}"
+    case "$name" in
+        fish|bash|zsh|sh) printf '%s\n' "$name"; return ;;
+    esac
+    name="${SHELL##*/}"
+    case "$name" in
+        fish|bash|zsh|sh) printf '%s\n' "$name"; return ;;
+    esac
+    printf 'bash\n'
+}
+shell="$(ih_detect_shell)"
+command -v "$shell" >/dev/null 2>&1 || shell="bash"
+
+# --- history, newest command first -------------------------------------------
+ih_recent_cmds() {
+    local hist
+    case "$shell" in
+        fish)
+            if command -v fish >/dev/null 2>&1; then
+                # `history` prints newest first. Reading through a new fish
+                # process resolves $XDG_DATA_HOME correctly.
+                fish -c 'history --max 8' 2>/dev/null
+                return
+            fi
+            hist="${XDG_DATA_HOME:-$HOME/.local/share}/fish/fish_history"
+            [[ -r "$hist" ]] || hist="$HOME/.config/fish/fish_history"
+            [[ -r "$hist" ]] && grep '^- cmd: ' "$hist" | tail -n 8 | sed 's/^- cmd: //' | awk '{a[NR]=$0} END{for(i=NR;i>0;i--) print a[i]}'
+            ;;
+        zsh)
+            hist="${HISTFILE:-$HOME/.zsh_history}"
+            [[ -r "$hist" ]] && tail -n 8 "$hist" | sed 's/^: [0-9]*:[0-9]*;//' | awk '{a[NR]=$0} END{for(i=NR;i>0;i--) print a[i]}'
+            ;;
+        *)
+            hist="${HISTFILE:-$HOME/.bash_history}"
+            [[ -r "$hist" ]] && tail -n 8 "$hist" | awk '{a[NR]=$0} END{for(i=NR;i>0;i--) print a[i]}'
+            ;;
+    esac
+}
+
+# First real entry, skipping blanks and our own invocations.
+ih_last_cmd() {
+    ih_recent_cmds | while IFS= read -r line; do
+        [[ -z "${line//[[:space:]]/}" ]] && continue
+        case "$line" in
+            fuck|fuck\ *|*/fuck|*/fuck\ *) continue ;;
+        esac
+        printf '%s\n' "$line"
+        break
+    done
+}
+
+if [[ $# -gt 0 ]]; then
+    cmd="$*"
+else
+    cmd="$(ih_last_cmd)"
+fi
+
+if [[ -z "$cmd" ]]; then
+    printf '[_>] No previous command in %s history.\n' "$shell" >&2
+    printf '     Usage: fuck <command>\n' >&2
+    exit 1
+fi
+
+# --- ask thefuck; UI goes to stderr, the chosen command to stdout ------------
+corrected="$(TF_SHELL="$shell" thefuck "${opts[@]}" "$cmd")"
+[[ -z "$corrected" ]] && exit 0
+
+# An external process cannot change the parent shell, so state-changing
+# commands are printed instead of silently lost in a subshell.
+ih_shell_only() {
+    case "$corrected" in
+        cd|cd\ *|pushd\ *|popd|export\ *|unset\ *|alias\ *|unalias\ *|set\ *|source\ *|.\ *) return 0 ;;
+    esac
+    # catch compound lines such as "mkdir -p dir; and cd dir" (fish)
+    printf '%s\n' "$corrected" | grep -Eq '(^|[;&|][[:space:]]*)(and[[:space:]]+)?(cd|pushd|export|unset|alias|set|source)([[:space:]]|$)'
+}
+
+if ih_shell_only; then
+    printf '[_>] This changes your shell state, run it yourself:\n    %s\n' "$corrected"
+    exit 0
+fi
+
+"$shell" -c "$corrected"

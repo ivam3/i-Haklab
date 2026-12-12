@@ -264,6 +264,7 @@ _$Y        COMMAND$W                 |$Y    DESCRIPTION$W
 ╰df──────────────────────────────➤ Provides information about the mounted memory
 ╰du──────────────────────────────➤ Provides recursive information about the weight of directories and files
 ╰fixer───────────────────────────➤ Automate process to fix Termux issues
+╰fuck────────────────────────────➤ Autocorrect your previous console command (thefuck)
 ╰fzf─────────────────────────────➤ Easy and faster Fuzzy finder
 ╰gitbrowsering───────────────────➤ Search repositories in github over CLi
 ╰glow────────────────────────────➤ Read markdown files with syntax highlighting

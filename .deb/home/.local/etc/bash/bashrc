@@ -16,3 +16,13 @@ source /data/data/com.termux/files/home/.local/etc/i-Haklab/envvariables
 
 # Basic prompt
 PROMPT="%F{green}$USER@i-Haklab%f:%F{blue}%~%f$ "
+
+# History: flush every command so `fuck` (external runner) reads the latest one
+HISTFILE="${HISTFILE:-$HOME/.bash_history}"
+(( HISTSIZE >= 2000 )) || HISTSIZE=2000
+(( HISTFILESIZE >= 4000 )) || HISTFILESIZE=4000
+shopt -s histappend
+case "${PROMPT_COMMAND:-}" in
+    *"history -a"*) ;;
+    *) PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
+esac
