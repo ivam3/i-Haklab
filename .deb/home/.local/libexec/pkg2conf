@@ -36,7 +36,7 @@ case "$1" in
 		ln -s $HOMEapache/httpd.conf $USRapache/httpd.conf 2>>$LOGFILE
         ln -s $HOMEapache/php_module $USRapache/conf.d/php_module.conf 2>>$LOGFILE
 		ln -s ${HOME}/.local/etc/phpmyadmin/config.inc.php ${PREFIX}/etc/phpmyadmin/config.inc.php 2>>$LOGFILE
-        ;; # --->  Nuevo comando 
+        ;; 
 
     bash)
         [[ -e ${HOME}/.bashrc ]] && { mv ${HOME}/.bashrc ${HOME}/.bashrc.bak; }
@@ -51,7 +51,7 @@ case "$1" in
           mv ${PREFIX}/clamav/freshclam.conf.sample ${PREFIX}/clamav/freshclam.conf
         }
         freshclam 
-        ;; # --->  Nuevo comando 
+        ;;
 
     fish)
         [[ -e ${PREFIX}/etc/fish/config.fish ]] && {
@@ -305,6 +305,395 @@ PY
             mariadb-install-db 
         fi
         mariadb-upgrade
+        ;;
+
+    mgba)
+        # Physical keyboard on Termux:X11.
+        # mGBA's SDL frontend binds a single key per GBA button and ignores all
+        # key events while a modifier is held.  While mGBA runs, the launcher
+        # below remaps W/A/S/D -> arrows and J -> space in the X keymap (so
+        # WASD+arrows and J+Space both work) and releases stuck modifiers.
+        MGBA_SHARE="$HOME/.local/share/mgba-x11"
+        mkdir -p "$HOME/.config/mgba" "$MGBA_SHARE" "$HOME/.local/bin"
+
+        # 1) mGBA SDL keyboard bindings (arrows, Space/K/L/I/Enter/Q).
+        python3 - "$HOME/.config/mgba/config.ini" <<'PY'
+import os
+import shutil
+import sys
+import time
+
+path = sys.argv[1]
+section = "[gba.input.SDLK]"
+wanted = [
+    ("keyUp", "1073741906"),
+    ("keyDown", "1073741905"),
+    ("keyLeft", "1073741904"),
+    ("keyRight", "1073741903"),
+    ("keyA", "32"),
+    ("keyB", "107"),
+    ("keyL", "108"),
+    ("keyR", "105"),
+    ("keyStart", "13"),
+    ("keySelect", "113"),
+]
+try:
+    with open(path, encoding="utf-8") as fh:
+        original = fh.read()
+except FileNotFoundError:
+    original = ""
+
+lines = original.splitlines()
+start = next((i for i, line in enumerate(lines)
+              if line.strip() == section), None)
+if start is None:
+    if lines and lines[-1].strip():
+        lines.append("")
+    lines.append(section)
+    lines.extend("%s=%s" % kv for kv in wanted)
+else:
+    end = len(lines)
+    for i in range(start + 1, len(lines)):
+        stripped = lines[i].strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            end = i
+            break
+    wanted_map = dict(wanted)
+    seen = set()
+    for i in range(start + 1, end):
+        stripped = lines[i].strip()
+        if "=" not in stripped or stripped.startswith(("#", ";")):
+            continue
+        key = stripped.split("=", 1)[0].strip()
+        if key in wanted_map:
+            lines[i] = "%s=%s" % (key, wanted_map[key])
+            seen.add(key)
+    missing = ["%s=%s" % (key, value)
+               for key, value in wanted if key not in seen]
+    if missing:
+        insert_at = end
+        while insert_at > start + 1 and not lines[insert_at - 1].strip():
+            insert_at -= 1
+        lines[insert_at:insert_at] = missing
+
+result = "\n".join(lines) + ("\n" if lines else "")
+if result != original:
+    if os.path.exists(path):
+        backup = path + ".bak.ih-" + time.strftime("%Y%m%d%H%M%S")
+        shutil.copy2(path, backup)
+        print("[i-HakLab] mGBA config backup: %s" % backup)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(result)
+    print("[✔] mGBA keyboard mapping written to %s" % path)
+else:
+    print("[✔] mGBA keyboard mapping already configured")
+PY
+
+        # 2) XKB helper: W/A/S/D -> arrows, J -> space.
+        cat > "$MGBA_SHARE/remap.py" <<'PY'
+#!/usr/bin/env python3
+"""Rewrite a dumped XKB keymap so that:
+  W/A/S/D -> Up/Left/Down/Right  (so WASD and arrows both work in mGBA)
+  J       -> space               (so SPACE and J both trigger GBA A)
+Everything else is left untouched.
+Usage: remap.py IN.xkb OUT.xkb
+"""
+import re
+import sys
+
+REMAP = {
+    "AD02": "Up",     # w
+    "AC01": "Left",   # a
+    "AC02": "Down",   # s
+    "AC03": "Right",  # d
+    "AC07": "space",  # j
+}
+
+
+def main():
+    src, dst = sys.argv[1], sys.argv[2]
+    text = open(src, encoding="utf-8").read()
+    for key, sym in REMAP.items():
+        pat = re.compile(r"(key\s+<" + key + r">\s*\{)(.*?)(\};)", re.S)
+        if not pat.search(text):
+            sys.stderr.write("remap: key <%s> not found\n" % key)
+            return 1
+        repl = "\n        type= \"ONE_LEVEL\",\n        symbols[Group1]= [ %s ]\n    " % sym
+        text = pat.sub(lambda m: m.group(1) + repl + m.group(3), text, count=1)
+    open(dst, "w", encoding="utf-8").write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PY
+
+        # 3) Modifier guard: mGBA ignores keys while Alt/Ctrl/Shift/Super is
+        #    held; release only modifiers that are actually stuck while the
+        #    mGBA window has X input focus.
+        cat > "$MGBA_SHARE/modguard.py" <<'PY'
+#!/usr/bin/env python3
+"""Release stuck modifiers while the mGBA window is focused.
+
+mGBA's SDL backend ignores every key event while any modifier is held.
+Switching apps in Termux:X11 can lose a modifier key-up, leaving it stuck and
+making the keyboard unresponsive.  This helper releases only held modifiers
+while the mGBA window owns X input focus.
+
+Usage: modguard.py WINDOW_ID MGBA_PID
+"""
+import ctypes
+import errno
+import os
+import signal
+import sys
+import time
+
+MODIFIER_KEYSYMS = (
+    "Alt_L", "Alt_R", "Control_L", "Control_R",
+    "Shift_L", "Shift_R", "Super_L", "Super_R",
+    "Meta_L", "Meta_R", "ISO_Level3_Shift",
+)
+
+stop = False
+
+
+def on_signal(_signum, _frame):
+    global stop
+    stop = True
+
+
+def main():
+    if len(sys.argv) < 3:
+        sys.stderr.write("usage: modguard.py WINDOW_ID MGBA_PID\n")
+        return 2
+    try:
+        target = int(sys.argv[1], 0)
+        pid = int(sys.argv[2])
+    except ValueError:
+        sys.stderr.write("modguard: invalid arguments\n")
+        return 2
+
+    x11 = ctypes.CDLL("libX11.so")
+    xtst = ctypes.CDLL("libXtst.so")
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    x11.XStringToKeysym.restype = ctypes.c_ulong
+    x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+    x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+    x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XGetInputFocus.restype = ctypes.c_int
+    x11.XGetInputFocus.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_int),
+    ]
+    x11.XQueryKeymap.restype = ctypes.c_int
+    x11.XQueryKeymap.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    x11.XFlush.restype = ctypes.c_int
+    x11.XFlush.argtypes = [ctypes.c_void_p]
+    xtst.XTestFakeKeyEvent.restype = ctypes.c_int
+    xtst.XTestFakeKeyEvent.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong,
+    ]
+
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        sys.stderr.write("modguard: cannot open X display\n")
+        return 1
+
+    modcodes = []
+    for name in MODIFIER_KEYSYMS:
+        ks = x11.XStringToKeysym(name.encode())
+        if not ks:
+            continue
+        kc = int(x11.XKeysymToKeycode(dpy, ks))
+        if kc and kc not in modcodes:
+            modcodes.append(kc)
+    if not modcodes:
+        x11.XCloseDisplay(dpy)
+        return 0
+
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
+
+    focus = ctypes.c_ulong(0)
+    revert = ctypes.c_int(0)
+    keys = (ctypes.c_char * 32)()
+
+    try:
+        while not stop:
+            if pid > 0:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                except PermissionError:
+                    pass
+                except OSError as exc:
+                    if exc.errno == errno.ESRCH:
+                        break
+            if x11.XGetInputFocus(dpy, ctypes.byref(focus),
+                                  ctypes.byref(revert)):
+                if focus.value == target:
+                    ctypes.memset(keys, 0, 32)
+                    x11.XQueryKeymap(dpy, ctypes.cast(keys, ctypes.c_char_p))
+                    state = ctypes.string_at(keys, 32)
+                    released = False
+                    for kc in modcodes:
+                        if state[kc // 8] & (1 << (kc % 8)):
+                            xtst.XTestFakeKeyEvent(dpy, kc, 0, 0)
+                            released = True
+                    if released:
+                        x11.XFlush(dpy)
+            time.sleep(0.15)
+    finally:
+        x11.XCloseDisplay(dpy)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PY
+
+        # 4) Launcher: apply the keymap while mGBA runs, focus its window,
+        #    keep the remap alive if Termux:X11 resets it, and restore it on exit.
+        cat > "$HOME/.local/bin/mgba" <<'SH'
+#!/data/data/com.termux/files/usr/bin/bash
+# mGBA launcher for Termux:X11.
+# - Remaps W/A/S/D -> arrow keys and J -> space in the X keymap while mGBA runs
+#   (so WASD+arrows and J+SPACE both work with mGBA's single-binding-per-button).
+# - Releases stuck Alt/Ctrl/Shift/Super modifiers while mGBA is focused
+#   (mGBA SDL ignores every key while a modifier is held).
+# - Keeps the remap applied if the X server resets the keymap.
+# - Restores the original keymap when mGBA exits.
+set -u
+
+REAL_MGBA="${PREFIX:-/data/data/com.termux/files/usr}/bin/mgba"
+SHARE="$HOME/.local/share/mgba-x11"
+CACHE="$HOME/.cache"
+DISPLAY="${DISPLAY:-:0}"
+export DISPLAY
+
+# Pass through non-game invocations untouched.
+for a in "$@"; do
+    case "$a" in
+        -h|--help|--version|-v) exec "$REAL_MGBA" "$@" ;;
+    esac
+done
+
+# If there is no reachable X server, just run mGBA normally.
+if ! xkbcomp "$DISPLAY" - >/dev/null 2>&1; then
+    exec "$REAL_MGBA" "$@"
+fi
+
+mkdir -p "$CACHE"
+BAK="$CACHE/mgba-x11-keymap.bak"
+MOD="$CACHE/mgba-x11-keymap.mod.xkb"
+RESTORED=0
+
+restore() {
+    if [ "$RESTORED" = 0 ]; then
+        RESTORED=1
+        [ -f "$BAK" ] && xkbcomp -w 0 "$BAK" "$DISPLAY" >/dev/null 2>&1 || true
+        rm -f "$MOD"
+    fi
+}
+trap restore EXIT INT TERM
+
+keymap_active() {
+    xkbcomp "$DISPLAY" - 2>/dev/null | grep -A3 "key <AD02>" | grep -q "Up"
+}
+
+apply_keymap() {
+    for _ in 1 2 3; do
+        xkbcomp -w 0 "$MOD" "$DISPLAY" >/dev/null 2>&1 || true
+        keymap_active && return 0
+        sleep 0.2
+    done
+    return 1
+}
+
+# Dump and patch the current keymap.
+if ! xkbcomp "$DISPLAY" - > "$BAK" 2>/dev/null; then
+    trap - EXIT INT TERM
+    exec "$REAL_MGBA" "$@"
+fi
+if ! python3 "$SHARE/remap.py" "$BAK" "$MOD"; then
+    trap - EXIT INT TERM
+    exec "$REAL_MGBA" "$@"
+fi
+apply_keymap || true
+
+# Release any modifier that was already stuck before starting.
+xdotool keyup Alt_L Alt_R Control_L Control_R Shift_L Shift_R Super_L Super_R Meta_L Meta_R 2>/dev/null || true
+
+# Default to 4x scale unless the user asked for a scale/fullscreen option.
+SCALE_ARGS=()
+WANT_SCALE=1
+for a in "$@"; do
+    case "$a" in
+        --scale|-f|--fullscreen|-1|-2|-3|-4|-5|-6|-7|-8)
+            WANT_SCALE=0 ;;
+        --scale=*)
+            WANT_SCALE=0 ;;
+    esac
+done
+if [ "$WANT_SCALE" = 1 ] && [ -n "${MGBA_SCALE:-4}" ]; then
+    SCALE_ARGS=(--scale "${MGBA_SCALE:-4}")
+fi
+
+"$REAL_MGBA" "${SCALE_ARGS[@]}" "$@" &
+MGBA_PID=$!
+
+# Wait for the mGBA window, focus it and guard against stuck modifiers.
+GUARD_PID=""
+KEEPER_PID=""
+for _ in $(seq 1 60); do
+    kill -0 "$MGBA_PID" 2>/dev/null || break
+    W=$(xdotool search --onlyvisible --name "^mGBA$" 2>/dev/null | head -1)
+    if [ -n "$W" ]; then
+        xdotool windowfocus "$W" 2>/dev/null || true
+        python3 "$SHARE/modguard.py" "$W" "$MGBA_PID" >/dev/null 2>&1 &
+        GUARD_PID=$!
+        # The X server can reset the keymap when Termux:X11 connects/refocuses;
+        # keep re-applying ours whenever it gets reverted while mGBA is alive.
+        (
+            while kill -0 "$MGBA_PID" 2>/dev/null; do
+                if ! keymap_active; then
+                    xkbcomp -w 0 "$MOD" "$DISPLAY" >/dev/null 2>&1 || true
+                fi
+                sleep 1
+            done
+        ) &
+        KEEPER_PID=$!
+        break
+    fi
+    sleep 0.2
+done
+
+wait "$MGBA_PID"
+RC=$?
+[ -n "$GUARD_PID" ] && kill "$GUARD_PID" 2>/dev/null || true
+[ -n "$KEEPER_PID" ] && kill "$KEEPER_PID" 2>/dev/null || true
+[ -n "$GUARD_PID" ] && wait "$GUARD_PID" 2>/dev/null || true
+[ -n "$KEEPER_PID" ] && wait "$KEEPER_PID" 2>/dev/null || true
+restore
+exit "$RC"
+SH
+
+        chmod +x "$HOME/.local/bin/mgba" "$MGBA_SHARE/remap.py" \
+            "$MGBA_SHARE/modguard.py" 2>>"$LOGFILE"
+
+        # Keep Termux:X11 in scancode mode as well (preconf runs on install,
+        # but pkg2conf may be re-applied manually after resetting preferences).
+        if command -v termux-x11-preference >/dev/null 2>&1; then
+            termux-x11-preference preferScancodes:true >/dev/null 2>&1 || true
+        fi
+
+        echo "[✔] mGBA launcher ready: ~/.local/bin/mgba"
+        echo "[💡] Start Termux:X11 and run: mgba <rom>"
+        echo "[💡] Move: W/A/S/D or arrows | A: J/Space | B: K | L: L | R: I | Select: Q | Start: Enter"
         ;;
 
     mvt)
@@ -740,7 +1129,7 @@ set softwrap
 set softwrap
 #set nohelp
 		CONF
-		;; # --->  Nuevo comando 
+		;; 
 
 	neovim)
 		[[ -d ${HOME}/.config/nvim ]] || { mkdir -p ${HOME}/.config/nvim;}
@@ -756,7 +1145,8 @@ set softwrap
             yes|pkg i smali-lsp ollama >/dev/null 2>/dev/null 
         )
         nvim +x +x
-        ;; # --->  Nuevo comando 
+        ;;
+
     open-lovable)
         jsonFile="${HOME}/.local/share/open-lovable/package.json"
         BACKUP="${HOME}/.local/share/open-lovable/package.json.bak"
@@ -781,6 +1171,7 @@ set softwrap
             mv "$tmp" "$jsonFile"
         fi
         ;;
+
 	privoxy)
         if [[ ! -e ${PREFIX}/etc/privoxy/config ]]; then
             curl -fsSL $iHDB/.local/etc/privoxy/config -o ${PREFIX}/etc/privoxy/config
@@ -802,7 +1193,7 @@ set softwrap
                 curl -fsSL $iHDB/.local/etc/privoxy/match-all.action -o ${PREFIX}/etc/privoxy/match-all.action
             fi 
         }
-		;; # --->  Nuevo comando 
+		;;
 
 	proxychains-ng)
 		[[ -e ${PREFIX}/etc/proxychains.conf ]] && {
@@ -812,11 +1203,11 @@ set softwrap
            curl -fsSL $iHDB/.local/etc/proxychains.conf -o ${HOME}/.local/etc/proxychains.conf;
 		}
 		ln -s ${HOME}/.local/etc/proxychains.conf ${PREFIX}/etc/proxychains.conf 2>>$LOGFILE
-		;; # --->  Nuevo comando 
+	;;
 
   python)
     python3 -m pip --no-color --quiet --no-cache-dir install bpython
-    ;; # --->  Nuevo comando 
+    ;; 
 
   radare2)
     #[[ -d $HOME/.local/share/radare2 ]] && {
@@ -853,7 +1244,7 @@ aterm -geometry 160x48+20+20 -ls &
 # Requires package 'xorg-twm'.
 startxfce4
 		CONF
-		;; # --->  Nuevo comando 
+		;;
 
     thefuck)
         # thefuck 3.32 is the last PyPI release and predates several breakages:
@@ -1111,7 +1502,7 @@ PY
         else
             echo "[✘] thefuck smoke test failed, check $LOGFILE"
         fi
-        ;; # --->  Nuevo comando 
+        ;;
 
 	tmux)
         TMUXCONF="${HOME}/.config/tmux/.tmux.conf"
@@ -1142,7 +1533,7 @@ PY
         sed -i "\|^set-option -g default-shell |d" "$TMUXCONF"
         sed -i "11a set-option -g default-shell ${PREFIX}/bin/fish" "$TMUXCONF"
         printf "[!] Press Ctrl+b+shift+I to load the tmux settings\n"
-	    ;; # --->  Nuevo comando 
+	    ;;
 
 	tor)
 		[[ -e ${PREFIX}/etc/tor/torrc ]] && {
@@ -1155,7 +1546,7 @@ PY
                    curl -fsSL $iHDB/.local/etc/tor/torrc -o ${HOME}/.local/etc/tor/torrc;
 		}
 		ln -s ${HOME}/.local/etc/tor/torrc ${PREFIX}/etc/tor/torrc 2>>$LOGFILE
-		;; # --->  Nuevo comando 
+		;;
 
 	vim)
 		[[ -d ${HOME}/.vim ]] && {
@@ -1172,7 +1563,7 @@ PY
 		rm -rf ${HOME}/setvim.zip 
         python3 -m pip --no-color --quiet --no-cache-dir install jedi 
         vim +PluginInstall +PlugUpdate +CocInstall +coc-clangd +coc-sh +coc-jedi +x +x +x 2>>$LOGFILE
-		;; # --->  Nuevo comando 
+		;;
 
 	yt-dlp)
 	cat <<- CONF > ${HOME}/.netrc
@@ -1213,7 +1604,7 @@ PY
 	CONF
 	dos2unix ${PREFIX}/bin/termux-url-opener &>/dev/null
 	chmod 711 ${PREFIX}/bin/termux-url-opener
-	;; # --->  Nuevo comando 
+	;;
 
 	zsh)
         mkdir -p ${HOME}/.local/etc/zsh 2>>$LOGFILE
@@ -1227,7 +1618,7 @@ PY
 	                ${HOME}/.local/share/zsh/plugins/$p
 	        }
 	    done
-    ;; # --->  Nuevo comando 
+    ;; 
 
     telegram-desktop)
         # Bot mini-apps / WebApps necesitan WebKitGTK: el paquete Termux no
@@ -1253,8 +1644,7 @@ PY
         }
         update-desktop-database ${HOME}/.local/share/applications 2>>"$LOGFILE"
         rm -f ${HOME}/tmp/out.txt
-        ;; # --->  Nuevo comando 
-
+    ;; 
 esac
 
 echo -en "[$G✔$W] DONE.\n"
