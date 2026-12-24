@@ -93,6 +93,7 @@ maltego:OSINT
 mariadb:Utilities
 markdown-viewer:Utilities
 metasploit-framework:Exploitation
+mgba:Games
 mimikatz:Windows/AD
 mimocode:AI Agents
 minimax-cli:AI Agents
